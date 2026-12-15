@@ -133,10 +133,10 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
 
   return async function fleetApi(req: IncomingMessage, res: ServerResponse, next: () => void) {
     const url = new URL(req.url || '/', 'http://localhost');
-    if (!['/api/fleet', '/api/fleet/telemetry', '/api/analytics'].includes(url.pathname)) return next();
+    if (!['/api/fleet', '/api/telemetry', '/api/fleet/telemetry', '/api/analytics'].includes(url.pathname)) return next();
     try {
       const vehicles = url.pathname === '/api/fleet' ? await loadInventory() : await loadFleet();
-      if (url.pathname === '/api/fleet' || url.pathname === '/api/fleet/telemetry') {
+      if (url.pathname === '/api/fleet' || url.pathname === '/api/telemetry' || url.pathname === '/api/fleet/telemetry') {
         const actor = currentUser ? await currentUser(req) : null;
         const visibleVehicles = actor?.role === 'admin' ? vehicles : vehicles.map(({ ownerId: _ownerId, imei: _imei, sim: _sim, idFlespi: _idFlespi, idTraccar: _idTraccar, traccarDeviceId: _traccarDeviceId, ...vehicle }) => vehicle);
         return send(res, 200, { vehicles: visibleVehicles, summary: { totalVehicles: vehicles.length, totalClients: new Set(vehicles.map((v) => v.ownerId).filter(Boolean)).size, withImei: vehicles.filter((v) => v.imei).length, linked: vehicles.filter((v) => v.telemetryLinked).length, online: vehicles.filter((v) => v.status === 'En línea').length, offline: vehicles.filter((v) => v.status === 'Sin señal').length } });
