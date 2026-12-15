@@ -1,52 +1,84 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import mysql from 'mysql2/promise';
+import type { User } from './auth-api.ts';
+import { externalTimeoutMs } from './config.ts';
 
 type Env = Record<string, string>;
 type Row = mysql.RowDataPacket;
 type Vehicle = Record<string, any>;
 const required = ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_VIEW'];
 
-export function createFleetApi(env: Env) {
+export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) => Promise<User | null>) {
   const missing = required.filter((key) => !env[key]);
   if (missing.length) throw new Error(`Faltan variables: ${missing.join(', ')}`);
   if (!/^[A-Za-z0-9_]+$/.test(env.DB_NAME) || !/^[A-Za-z0-9_]+$/.test(env.DB_VIEW)) throw new Error('Nombre de origen inválido.');
-  const pool = mysql.createPool({ host: env.DB_HOST, port: Number(env.DB_PORT), database: env.DB_NAME, user: env.DB_USER, password: env.DB_PASSWORD, ssl: { rejectUnauthorized: false }, waitForConnections: true, connectionLimit: 5 });
+  const production = env.VERCEL === '1' || env.NODE_ENV === 'production';
+  const rejectUnauthorized = env.DB_SSL_REJECT_UNAUTHORIZED ? env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' : production;
+  const ssl = env.DB_SSL === 'false' ? undefined : { rejectUnauthorized, ...(env.DB_SSL_CA ? { ca: env.DB_SSL_CA.replace(/\\n/g, '\n') } : {}) };
+  const pool = mysql.createPool({ host: env.DB_HOST, port: Number(env.DB_PORT), database: env.DB_NAME, user: env.DB_USER, password: env.DB_PASSWORD, ssl, waitForConnections: true, connectionLimit: 5, connectTimeout: externalTimeoutMs(env) });
   const source = `\`${env.DB_NAME}\`.\`${env.DB_VIEW}\``;
   const traccarBase = env.TRACCAR_URL?.replace(/\/+$/, '').replace(/\/api$/, '');
   const traccarHeaders = env.TRACCAR_USER && env.TRACCAR_PASSWORD ? { Accept: 'application/json', Authorization: `Basic ${Buffer.from(`${env.TRACCAR_USER}:${env.TRACCAR_PASSWORD}`).toString('base64')}` } : null;
+  const inventoryCacheMs = Math.max(60_000, Number(env.INVENTORY_CACHE_MS || 300_000));
+  const telemetryCacheMs = Math.max(60_000, Number(env.TELEMETRY_CACHE_MS || 120_000));
+  let inventoryCache: { expires: number; vehicles: Vehicle[] } | null = null;
+  let inventoryPending: Promise<Vehicle[]> | null = null;
   let cache: { expires: number; devices: any[]; positions: any[] } | null = null;
+  let traccarPending: Promise<{ devices: any[]; positions: any[] }> | null = null;
   let flespiCache: { expires:number; telemetry:any[] } | null = null;
+  let flespiPending: Promise<any[]> | null = null;
+  let lastForcedRefresh = 0;
 
   async function loadInventory(): Promise<Vehicle[]> {
+    if (inventoryCache && inventoryCache.expires > Date.now()) return inventoryCache.vehicles;
+    if (inventoryPending) return inventoryPending;
+    inventoryPending = (async () => {
     const [rows] = await pool.query<Row[]>(`SELECT Cedula, Nombre, Agencia, Plataforma, Chasis, Marca, Placa, Modelo, Color, IMEI, SIM, IdFlespi, IdTraccar, Inicio_Servicio, Fin_Servicio FROM ${source} ORDER BY Chasis`);
     const unique = new Map<string, Row>();
     for (const row of rows) if (!unique.has(String(row.Chasis))) unique.set(String(row.Chasis), row);
-    return [...unique.values()].map((row) => ({
+    const vehicles = [...unique.values()].map((row) => ({
       id: String(row.Chasis), chassis: String(row.Chasis), plate: row.Placa ? String(row.Placa) : 'Sin placa', brand: row.Marca ? String(row.Marca) : 'Sin marca', model: String(row.Modelo), year: 0,
       branch: String(row.Agencia), status: 'Sin señal', driver: String(row.Nombre), ownerId: row.Cedula ? String(row.Cedula) : '', color: String(row.Color),
       imei: row.IMEI ? String(row.IMEI) : '', sim: row.SIM ? String(row.SIM) : '', idFlespi: row.IdFlespi ? String(row.IdFlespi) : '', idTraccar: row.IdTraccar ? String(row.IdTraccar) : '',
       serviceStart: row.Inicio_Servicio ? String(row.Inicio_Servicio) : '', serviceEnd: row.Fin_Servicio ? String(row.Fin_Servicio) : '', lat: null, lng: null, speed: 0, ignition: false,
       lastSeen: 'Sin telemetría', odometer: 0, fuel: 0, provider: row.Plataforma ? String(row.Plataforma) : 'Sin plataforma', nextService: 0, cost: 0,
     }));
+    inventoryCache = { expires: Date.now() + inventoryCacheMs, vehicles };
+    return vehicles;
+    })().finally(() => { inventoryPending = null; });
+    return inventoryPending;
   }
 
-  async function loadTraccar() {
+  async function loadTraccar(vehicles: Vehicle[], force = false) {
     if (!traccarBase || !traccarHeaders) return { devices: [], positions: [] };
-    if (cache && cache.expires > Date.now()) return cache;
-    const [dr, pr] = await Promise.all([fetch(`${traccarBase}/api/devices`, { headers: traccarHeaders }), fetch(`${traccarBase}/api/positions`, { headers: traccarHeaders })]);
-    if (!dr.ok || !pr.ok) throw new Error(`Traccar ${dr.status}/${pr.status}`);
-    cache = { expires: Date.now() + 30_000, devices: await dr.json(), positions: await pr.json() };
+    if (!force && cache && cache.expires > Date.now()) return cache;
+    if (traccarPending) return traccarPending;
+    traccarPending = (async () => {
+    const ids = [...new Set(vehicles.map((vehicle) => String(vehicle.idTraccar || '')).filter(Boolean))];
+    if (!ids.length) return { devices: [], positions: [] };
+    const params = new URLSearchParams();
+    ids.forEach((id) => params.append('id', id));
+    const signal = AbortSignal.timeout(externalTimeoutMs(env));
+    const response = await fetch(`${traccarBase}/api/devices?${params}`, { headers: traccarHeaders, signal });
+    if (!response.ok) throw new Error(`Traccar ${response.status}`);
+    cache = { expires: Date.now() + telemetryCacheMs, devices: await response.json(), positions: [] };
     return cache;
+    })().finally(() => { traccarPending = null; });
+    return traccarPending;
   }
 
-  async function loadFlespi(vehicles:Vehicle[]){
+  async function loadFlespi(vehicles:Vehicle[],force=false){
     if(!env.FLESPI_TOKEN)return [];
-    if(flespiCache&&flespiCache.expires>Date.now())return flespiCache.telemetry;
+    if(!force&&flespiCache&&flespiCache.expires>Date.now())return flespiCache.telemetry;
+    if(flespiPending)return flespiPending;
+    flespiPending=(async()=>{
     const ids=vehicles.map(v=>v.idFlespi).filter(Boolean);
     if(!ids.length)return [];
-    const response=await fetch(`https://flespi.io/gw/devices/${ids.join(',')}/telemetry/position,position.latitude,position.longitude,position.speed,vehicle.mileage,timestamp`,{headers:{Authorization:`FlespiToken ${env.FLESPI_TOKEN}`,Accept:'application/json'}});
+    const response=await fetch(`https://flespi.io/gw/devices/${ids.join(',')}/telemetry/position,position.latitude,position.longitude,position.speed,vehicle.mileage,timestamp`,{headers:{Authorization:`FlespiToken ${env.FLESPI_TOKEN}`,Accept:'application/json'},signal:AbortSignal.timeout(externalTimeoutMs(env))});
     if(!response.ok)throw new Error(`Flespi ${response.status}`);
-    const data=await response.json();flespiCache={expires:Date.now()+30_000,telemetry:data.result||[]};return flespiCache.telemetry;
+    const data=await response.json();flespiCache={expires:Date.now()+telemetryCacheMs,telemetry:data.result||[]};return flespiCache.telemetry;
+    })().finally(()=>{flespiPending=null});
+    return flespiPending;
   }
 
   function inferCity(lat?:number,lng?:number,address?:string){
@@ -60,7 +92,7 @@ export function createFleetApi(env: Env) {
     return nearest.km<=80?nearest.name:'Otra zona';
   }
 
-  function joinTelemetry(vehicles: Vehicle[], devices: any[], positions: any[], flespiTelemetry:any[]) {
+  function joinTelemetry(vehicles: Vehicle[], devices: any[], positions: any[], flespiTelemetry:any[]): Vehicle[] {
     const byId = new Map(devices.map((d) => [String(d.id), d]));
     const byUnique = new Map(devices.map((d) => [String(d.uniqueId), d]));
     const byDevice = new Map(positions.map((p) => [String(p.deviceId), p]));
@@ -77,23 +109,30 @@ export function createFleetApi(env: Env) {
     });
   }
 
-  async function loadFleet() { const inventory = await loadInventory(); const [telemetry,flespi]=await Promise.all([loadTraccar(),loadFlespi(inventory).catch(error=>{console.warn('Respaldo Flespi no disponible:',error instanceof Error?error.message:error);return []})]); return joinTelemetry(inventory, telemetry.devices, telemetry.positions,flespi); }
+  async function loadFleet(force=false) { const inventory = await loadInventory(); const [telemetry,flespi]=await Promise.all([loadTraccar(inventory,force),loadFlespi(inventory,force).catch(error=>{console.warn('Respaldo Flespi no disponible:',error instanceof Error?error.message:error);return []})]); return joinTelemetry(inventory, telemetry.devices, telemetry.positions,flespi); }
 
   async function fetchTrips(ids: number[], from: string, to: string) {
     if (!traccarBase || !traccarHeaders || !ids.length) return [];
     const batches: number[][] = []; for (let i = 0; i < ids.length; i += 50) batches.push(ids.slice(i, i + 50));
     return (await Promise.all(batches.map(async (batch) => { const params = new URLSearchParams({ from, to }); batch.forEach((id) => params.append('deviceId', String(id)));
-      const response = await fetch(`${traccarBase}/api/reports/trips?${params}`, { headers: traccarHeaders }); if (!response.ok) throw new Error(`Reporte Traccar ${response.status}`); return response.json(); }))).flat();
+      const response = await fetch(`${traccarBase}/api/reports/trips?${params}`, { headers: traccarHeaders, signal: AbortSignal.timeout(externalTimeoutMs(env)) }); if (!response.ok) throw new Error(`Reporte Traccar ${response.status}`); return response.json(); }))).flat();
   }
 
   function send(res: ServerResponse, status: number, body: unknown) { res.statusCode = status; res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(body)); }
 
   return async function fleetApi(req: IncomingMessage, res: ServerResponse, next: () => void) {
     const url = new URL(req.url || '/', 'http://localhost');
-    if (!['/api/fleet', '/api/analytics'].includes(url.pathname)) return next();
+    if (!['/api/fleet', '/api/fleet/telemetry', '/api/analytics'].includes(url.pathname)) return next();
     try {
-      const vehicles = await loadFleet();
-      if (url.pathname === '/api/fleet') return send(res, 200, { vehicles, summary: { totalVehicles: vehicles.length, totalClients: new Set(vehicles.map((v) => v.ownerId).filter(Boolean)).size, withImei: vehicles.filter((v) => v.imei).length, linked: vehicles.filter((v) => v.telemetryLinked).length, online: vehicles.filter((v) => v.status === 'En línea').length, offline: vehicles.filter((v) => v.status === 'Sin señal').length } });
+      const requestedRefresh = url.pathname === '/api/fleet/telemetry' && url.searchParams.get('refresh') === '1';
+      const forceRefresh = requestedRefresh && Date.now() - lastForcedRefresh >= 30_000;
+      if (forceRefresh) lastForcedRefresh = Date.now();
+      const vehicles = url.pathname === '/api/fleet' ? await loadInventory() : await loadFleet(forceRefresh);
+      if (url.pathname === '/api/fleet' || url.pathname === '/api/fleet/telemetry') {
+        const actor = currentUser ? await currentUser(req) : null;
+        const visibleVehicles = actor?.role === 'admin' ? vehicles : vehicles.map(({ ownerId: _ownerId, imei: _imei, sim: _sim, idFlespi: _idFlespi, idTraccar: _idTraccar, traccarDeviceId: _traccarDeviceId, ...vehicle }) => vehicle);
+        return send(res, 200, { vehicles: visibleVehicles, summary: { totalVehicles: vehicles.length, totalClients: new Set(vehicles.map((v) => v.ownerId).filter(Boolean)).size, withImei: vehicles.filter((v) => v.imei).length, linked: vehicles.filter((v) => v.telemetryLinked).length, online: vehicles.filter((v) => v.status === 'En línea').length, offline: vehicles.filter((v) => v.status === 'Sin señal').length } });
+      }
       const from = url.searchParams.get('from'); const to = url.searchParams.get('to'); const owner = url.searchParams.get('owner') || '';
       if (!from || !to || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) return send(res, 400, { error: 'Rango de fechas inválido.' });
       const span = Date.parse(to) - Date.parse(from); if (span <= 0 || span > 31 * 86_400_000) return send(res, 400, { error: 'El rango debe ser de 1 a 31 días.' });

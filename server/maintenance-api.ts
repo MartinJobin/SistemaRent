@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readJson, writeJson } from "./blob-store.ts";
+import { errorResponse, readJsonBody } from "./http.ts";
 
 type MaintenanceStatus = "Pendiente" | "Completado" | "No realizado" | "Eliminado";
 type HistoryEntry = { action: "Creado" | "Completado" | "No realizado" | "Eliminado" | "Reprogramado" | "Editado"; observation: string; at: string; previousDueOdometer?: number | null; dueOdometer?: number | null; previousDueDate?: string; dueDate?: string };
@@ -28,7 +29,6 @@ const read = async (): Promise<Reminder[]> => {
   return items;
 };
 const send = (res: ServerResponse, status: number, data: unknown) => { res.statusCode = status; res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(data)); };
-const body = async (req: IncomingMessage) => { const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk)); return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); };
 
 export const nextRoutineOdometer = (completedRoutine: number, frequency: number) => {
   if (!Number.isFinite(completedRoutine) || completedRoutine < 0 || !Number.isFinite(frequency) || frequency <= 0) throw new Error("Rutina o frecuencia no válida.");
@@ -42,14 +42,14 @@ export function createMaintenanceApi() {
     try {
       if (req.method === "GET") return send(res, 200, { items: await read() });
       if (req.method === "POST") {
-        const data = await body(req);
+        const data = await readJsonBody(req);
         if (!data.plate || !data.type || (!data.dueDate && !data.dueOdometer)) return send(res, 400, { error: "Vehículo, tipo y al menos una condición son obligatorios." });
         const createdAt = new Date().toISOString();
         const item: Reminder = { id: randomBytes(10).toString("hex"), plate: String(data.plate), chassis: String(data.chassis || ""), type: String(data.type), dueDate: data.dueDate ? String(data.dueDate) : "", dueOdometer: data.dueOdometer ? Number(data.dueOdometer) : null, notes: String(data.notes || ""), status: "Pendiente", createdAt, frequency: data.frequency ? Number(data.frequency) : undefined, lastMaintenanceOdometer: data.lastMaintenanceOdometer != null ? Number(data.lastMaintenanceOdometer) : undefined, lastRoutine: data.lastRoutine != null ? Number(data.lastRoutine) : undefined, history: [{ action: "Creado", observation: String(data.notes || ""), at: createdAt }] };
         const items = await read(); items.unshift(item); await save(items); return send(res, 201, { item });
       }
       if (req.method === "PATCH") {
-        const data = await body(req); const items = await read(); const item = items.find((x) => x.id === data.id);
+        const data = await readJsonBody(req); const items = await read(); const item = items.find((x) => x.id === data.id);
         if (!item) return send(res, 404, { error: "Mantenimiento no encontrado." });
         const at = new Date().toISOString(); const action = String(data.action || ""); const observation = String(data.observation || "").trim(); item.history ||= [];
         if (action === "complete") {
@@ -115,6 +115,6 @@ export function createMaintenanceApi() {
         item.updatedAt = at; await save(items); return send(res, 200, { item });
       }
       send(res, 405, { error: "Método no permitido." });
-    } catch { send(res, 400, { error: "Solicitud inválida." }); }
+    } catch (error) { errorResponse(res, error); }
   };
 }

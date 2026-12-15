@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { migrateMaintenanceRoutines, nextRoutineOdometer } from "./maintenance-api";
+import { migrateMaintenanceRoutines, nextRoutineOdometer } from "./maintenance-api.ts";
 
 describe("reprogramación automática de mantenimiento", () => {
   it("suma la frecuencia a la rutina completada", () => {
