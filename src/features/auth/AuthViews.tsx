@@ -196,14 +196,6 @@ export function FirebaseAccessManagement() {
           <ShieldCheck />
           <div>
             <h2>Control de roles</h2>
-            <p>
-              Los usuarios se registran con Firebase y entran inicialmente como{" "}
-              <b>Solo consulta</b>. Un administrador puede habilitarlos como
-              administradores desde esta tabla.
-            </p>
-            <small>
-              El sistema siempre conserva al menos un administrador activo.
-            </small>
             {message && <div className="role-message">{message}</div>}
           </div>
         </section>

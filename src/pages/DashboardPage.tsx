@@ -69,7 +69,7 @@ export function Dashboard({
         <section className="panel map-panel">
           <PanelHead
             title="Operación en vivo"
-            sub="Últimas posiciones recibidas desde Traccar"
+            sub=""
             action={
               <button className="link" onClick={() => go("Mapa en vivo")}>
                 Abrir mapa <ArrowUpRight />
