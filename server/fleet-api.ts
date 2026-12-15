@@ -20,7 +20,7 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
   const traccarBase = env.TRACCAR_URL?.replace(/\/+$/, '').replace(/\/api$/, '');
   const traccarHeaders = env.TRACCAR_USER && env.TRACCAR_PASSWORD ? { Accept: 'application/json', Authorization: `Basic ${Buffer.from(`${env.TRACCAR_USER}:${env.TRACCAR_PASSWORD}`).toString('base64')}` } : null;
   const inventoryCacheMs = Math.max(60_000, Number(env.INVENTORY_CACHE_MS || 300_000));
-  const telemetryCacheMs = Math.max(60_000, Number(env.TELEMETRY_CACHE_MS || 120_000));
+  const telemetryCacheMs = Math.max(300_000, Number(env.TELEMETRY_CACHE_MS || 300_000));
   let inventoryCache: { expires: number; vehicles: Vehicle[] } | null = null;
   let inventoryPending: Promise<Vehicle[]> | null = null;
   let cache: { expires: number; devices: any[]; positions: any[] } | null = null;
@@ -48,19 +48,18 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
     return inventoryPending;
   }
 
-  async function loadTraccar(vehicles: Vehicle[]) {
+  async function loadTraccar() {
     if (!traccarBase || !traccarHeaders) return { devices: [], positions: [] };
     if (cache && cache.expires > Date.now()) return cache;
     if (traccarPending) return traccarPending;
     traccarPending = (async () => {
-    const ids = [...new Set(vehicles.map((vehicle) => String(vehicle.idTraccar || '')).filter(Boolean))];
-    if (!ids.length) return { devices: [], positions: [] };
-    const params = new URLSearchParams();
-    ids.forEach((id) => params.append('id', id));
     const signal = AbortSignal.timeout(externalTimeoutMs(env));
-    const response = await fetch(`${traccarBase}/api/devices?${params}`, { headers: traccarHeaders, signal });
-    if (!response.ok) throw new Error(`Traccar ${response.status}`);
-    cache = { expires: Date.now() + telemetryCacheMs, devices: await response.json(), positions: [] };
+    const [devicesResponse, positionsResponse] = await Promise.all([
+      fetch(`${traccarBase}/api/devices`, { headers: traccarHeaders, signal }),
+      fetch(`${traccarBase}/api/positions`, { headers: traccarHeaders, signal }),
+    ]);
+    if (!devicesResponse.ok || !positionsResponse.ok) throw new Error(`Traccar ${devicesResponse.status}/${positionsResponse.status}`);
+    cache = { expires: Date.now() + telemetryCacheMs, devices: await devicesResponse.json(), positions: await positionsResponse.json() };
     return cache;
     })().finally(() => { traccarPending = null; });
     return traccarPending;
@@ -108,7 +107,20 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
     });
   }
 
-  async function loadFleet() { const inventory = await loadInventory(); const [telemetry,flespi]=await Promise.all([loadTraccar(inventory),loadFlespi(inventory).catch(error=>{console.warn('Respaldo Flespi no disponible:',error instanceof Error?error.message:error);return []})]); return joinTelemetry(inventory, telemetry.devices, telemetry.positions,flespi); }
+  async function loadFleet() {
+    const inventory = await loadInventory();
+    const [telemetry, flespi] = await Promise.all([
+      loadTraccar().catch((error) => {
+        console.warn('Traccar no disponible:', error instanceof Error ? error.message : error);
+        return { devices: [], positions: [] };
+      }),
+      loadFlespi(inventory).catch((error) => {
+        console.warn('Flespi no disponible:', error instanceof Error ? error.message : error);
+        return [];
+      }),
+    ]);
+    return joinTelemetry(inventory, telemetry.devices, telemetry.positions, flespi);
+  }
 
   async function fetchTrips(ids: number[], from: string, to: string) {
     if (!traccarBase || !traccarHeaders || !ids.length) return [];

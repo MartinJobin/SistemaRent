@@ -13,6 +13,6 @@ export function authSecret(env: ServerEnv) {
 }
 
 export const externalTimeoutMs = (env: ServerEnv) => {
-  const value = Number(env.EXTERNAL_API_TIMEOUT_MS || 10_000);
-  return Number.isFinite(value) && value >= 1_000 && value <= 60_000 ? value : 10_000;
+  const value = Number(env.EXTERNAL_API_TIMEOUT_MS || 25_000);
+  return Number.isFinite(value) && value >= 1_000 && value <= 60_000 ? value : 25_000;
 };

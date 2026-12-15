@@ -16,7 +16,7 @@ describe("configuración segura", () => {
   });
 
   it("limita el timeout externo a valores seguros", () => {
-    expect(externalTimeoutMs({ EXTERNAL_API_TIMEOUT_MS: "500" })).toBe(10_000);
+    expect(externalTimeoutMs({ EXTERNAL_API_TIMEOUT_MS: "500" })).toBe(25_000);
     expect(externalTimeoutMs({ EXTERNAL_API_TIMEOUT_MS: "15000" })).toBe(15_000);
   });
 });
