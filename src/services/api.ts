@@ -28,5 +28,5 @@ export const authService = {
 
 export const fleetService = {
   list: () => apiRequest<{ vehicles: Vehicle[] }>("/api/fleet"),
-  telemetry: (refresh = false) => apiRequest<{ vehicles: Vehicle[] }>(`/api/fleet/telemetry${refresh ? "?refresh=1" : ""}`),
+  telemetry: () => apiRequest<{ vehicles: Vehicle[] }>("/api/fleet/telemetry"),
 };

@@ -27,7 +27,6 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
   let traccarPending: Promise<{ devices: any[]; positions: any[] }> | null = null;
   let flespiCache: { expires:number; telemetry:any[] } | null = null;
   let flespiPending: Promise<any[]> | null = null;
-  let lastForcedRefresh = 0;
 
   async function loadInventory(): Promise<Vehicle[]> {
     if (inventoryCache && inventoryCache.expires > Date.now()) return inventoryCache.vehicles;
@@ -49,9 +48,9 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
     return inventoryPending;
   }
 
-  async function loadTraccar(vehicles: Vehicle[], force = false) {
+  async function loadTraccar(vehicles: Vehicle[]) {
     if (!traccarBase || !traccarHeaders) return { devices: [], positions: [] };
-    if (!force && cache && cache.expires > Date.now()) return cache;
+    if (cache && cache.expires > Date.now()) return cache;
     if (traccarPending) return traccarPending;
     traccarPending = (async () => {
     const ids = [...new Set(vehicles.map((vehicle) => String(vehicle.idTraccar || '')).filter(Boolean))];
@@ -67,9 +66,9 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
     return traccarPending;
   }
 
-  async function loadFlespi(vehicles:Vehicle[],force=false){
+  async function loadFlespi(vehicles:Vehicle[]){
     if(!env.FLESPI_TOKEN)return [];
-    if(!force&&flespiCache&&flespiCache.expires>Date.now())return flespiCache.telemetry;
+    if(flespiCache&&flespiCache.expires>Date.now())return flespiCache.telemetry;
     if(flespiPending)return flespiPending;
     flespiPending=(async()=>{
     const ids=vehicles.map(v=>v.idFlespi).filter(Boolean);
@@ -109,20 +108,7 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
     });
   }
 
-  async function loadFleet(force=false) {
-    const inventory = await loadInventory();
-    const [telemetry, flespi] = await Promise.all([
-      loadTraccar(inventory, force).catch((error) => {
-        console.warn('Traccar no disponible:', error instanceof Error ? error.message : error);
-        return { devices: [], positions: [] };
-      }),
-      loadFlespi(inventory, force).catch((error) => {
-        console.warn('Flespi no disponible:', error instanceof Error ? error.message : error);
-        return [];
-      }),
-    ]);
-    return joinTelemetry(inventory, telemetry.devices, telemetry.positions, flespi);
-  }
+  async function loadFleet() { const inventory = await loadInventory(); const [telemetry,flespi]=await Promise.all([loadTraccar(inventory),loadFlespi(inventory).catch(error=>{console.warn('Respaldo Flespi no disponible:',error instanceof Error?error.message:error);return []})]); return joinTelemetry(inventory, telemetry.devices, telemetry.positions,flespi); }
 
   async function fetchTrips(ids: number[], from: string, to: string) {
     if (!traccarBase || !traccarHeaders || !ids.length) return [];
@@ -137,10 +123,7 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
     const url = new URL(req.url || '/', 'http://localhost');
     if (!['/api/fleet', '/api/fleet/telemetry', '/api/analytics'].includes(url.pathname)) return next();
     try {
-      const requestedRefresh = url.pathname === '/api/fleet/telemetry' && url.searchParams.get('refresh') === '1';
-      const forceRefresh = requestedRefresh && Date.now() - lastForcedRefresh >= 30_000;
-      if (forceRefresh) lastForcedRefresh = Date.now();
-      const vehicles = url.pathname === '/api/fleet' ? await loadInventory() : await loadFleet(forceRefresh);
+      const vehicles = url.pathname === '/api/fleet' ? await loadInventory() : await loadFleet();
       if (url.pathname === '/api/fleet' || url.pathname === '/api/fleet/telemetry') {
         const actor = currentUser ? await currentUser(req) : null;
         const visibleVehicles = actor?.role === 'admin' ? vehicles : vehicles.map(({ ownerId: _ownerId, imei: _imei, sim: _sim, idFlespi: _idFlespi, idTraccar: _idTraccar, traccarDeviceId: _traccarDeviceId, ...vehicle }) => vehicle);

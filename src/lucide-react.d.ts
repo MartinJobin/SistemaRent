@@ -10,5 +10,5 @@ declare module 'lucide-react' {
   export const MapPin: LucideIcon; export const ShieldCheck: LucideIcon; export const Users: LucideIcon;
   export const Building2: LucideIcon; export const Database: LucideIcon; export const Radio: LucideIcon;
   export const Plus: LucideIcon; export const CheckCircle2: LucideIcon; export const CircleDollarSign: LucideIcon;
-  export const PanelLeftClose: LucideIcon; export const RefreshCw: LucideIcon;
+  export const PanelLeftClose: LucideIcon;
 }

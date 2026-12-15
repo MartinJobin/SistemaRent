@@ -1,7 +1,0 @@
-.refresh-telemetry{height:38px;border:1px solid var(--rent-line,var(--border));background:transparent;color:inherit;border-radius:9px;padding:0 11px;display:flex;align-items:center;gap:7px;font-size:10px;font-weight:800;cursor:pointer}
-.refresh-telemetry:hover{border-color:#20b8cf;color:#57dceb}
-.refresh-telemetry:disabled{opacity:.6;cursor:wait}
-.refresh-telemetry svg{width:15px}
-.spinning{animation:telemetry-spin .8s linear infinite}
-@keyframes telemetry-spin{to{transform:rotate(360deg)}}
-@media(max-width:760px){.refresh-telemetry span{display:none}.refresh-telemetry{width:38px;padding:0;justify-content:center}}

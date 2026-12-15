@@ -7,7 +7,6 @@ import "./rent-theme.css";
 import "./tech-overrides.css";
 import "./cyber-dark.css";
 import "./readability.css";
-import "./telemetry-controls.css";
 import { App } from "./app/App";
 
 createRoot(document.getElementById("root")!).render(

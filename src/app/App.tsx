@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { LayoutDashboard, Map as MapIcon, Car, TriangleAlert, Wrench, FileChartColumn, Search, Bell, ChevronRight, Menu, X, ArrowUpRight, Download, CalendarDays, Clock3, Fuel, Gauge, MapPin, ShieldCheck, Users, Building2, Database, Radio, Plus, CheckCircle2, CircleDollarSign, PanelLeftClose, RefreshCw } from "lucide-react";
+import { LayoutDashboard, Map as MapIcon, Car, TriangleAlert, Wrench, FileChartColumn, Search, Bell, ChevronRight, Menu, X, ArrowUpRight, Download, CalendarDays, Clock3, Fuel, Gauge, MapPin, ShieldCheck, Users, Building2, Database, Radio, Plus, CheckCircle2, CircleDollarSign, PanelLeftClose } from "lucide-react";
 import { vehicles, type Vehicle } from "../data";
 import type { Page } from "../types";
 import { Splash, NotificationBell } from "../components/ui";
@@ -27,7 +27,7 @@ export const menu: [Page, React.ElementType][] = [
 
 export function App() {
   const { state: authState, user: authUser, setUser: setAuthUser, logout } = useSession();
-  const { selected, setSelected, state: dataState, telemetryState, lastUpdated, refreshTelemetry } = useFleet(Boolean(authUser));
+  const { selected, setSelected, state: dataState } = useFleet(Boolean(authUser));
   const [page, setPage] = useState<Page>("Dashboard");
   const [open, setOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -120,15 +120,6 @@ export function App() {
             <kbd>⌘ K</kbd>
           </div>
           <div className="header-actions">
-            <button
-              className="refresh-telemetry"
-              onClick={() => void refreshTelemetry()}
-              disabled={telemetryState === "loading"}
-              title={lastUpdated ? `Última posición: ${lastUpdated.toLocaleTimeString("es-EC")}` : "Actualizar posiciones ahora"}
-            >
-              <RefreshCw className={telemetryState === "loading" ? "spinning" : ""} />
-              <span>{telemetryState === "loading" ? "Actualizando..." : "Actualizar posiciones"}</span>
-            </button>
             <NotificationBell goAlerts={() => setPage("Alertas")} />
             <div className="avatar">
               {authUser.name.slice(0, 2).toUpperCase()}
