@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { MapContainer, TileLayer, CircleMarker, Popup, Tooltip } from "react-leaflet";
+import { useEffect, useRef, useState } from "react";
+import { MapContainer, TileLayer, CircleMarker, Popup, Tooltip, useMap } from "react-leaflet";
 import { LayoutDashboard, Map as MapIcon, Car, TriangleAlert, Wrench, FileChartColumn, Search, Bell, ChevronRight, Menu, X, ArrowUpRight, Download, CalendarDays, Clock3, Fuel, Gauge, MapPin, ShieldCheck, Users, Building2, Database, Radio, Plus, CheckCircle2, CircleDollarSign, PanelLeftClose } from "lucide-react";
 import { vehicles, type Vehicle } from "../data";
 import { Title } from "../components/ui";
@@ -13,7 +13,23 @@ export const markerColor = (s: string) =>
         ? "#f59e0b"
         : "#ef4444";
 
+function FitFleetOnce({ fleet, maxZoom }: { fleet: Array<Vehicle & { lat: number; lng: number }>; maxZoom: number }) {
+  const map = useMap();
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (fitted.current || !fleet.length) return;
+    fitted.current = true;
+    if (fleet.length === 1) map.setView([fleet[0].lat, fleet[0].lng], maxZoom);
+    else map.fitBounds(fleet.map((vehicle) => [vehicle.lat, vehicle.lng] as [number, number]), { padding: [28, 28], maxZoom });
+  }, [fleet, map, maxZoom]);
+  return null;
+}
+
 export function MiniMap({ detail }: { detail: (v: Vehicle) => void }) {
+  const located = vehicles.filter(
+    (vehicle): vehicle is Vehicle & { lat: number; lng: number } =>
+      Number.isFinite(vehicle.lat) && Number.isFinite(vehicle.lng),
+  );
   return (
     <MapContainer
       center={[-2.164, -79.895]}
@@ -22,6 +38,7 @@ export function MiniMap({ detail }: { detail: (v: Vehicle) => void }) {
       attributionControl={false}
     >
       <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+      <FitFleetOnce fleet={located} maxZoom={12} />
       <Markers detail={detail} />
     </MapContainer>
   );
@@ -94,6 +111,7 @@ export function LiveMap({ detail }: { detail: (v: Vehicle) => void }) {
             attribution="&copy; OpenStreetMap"
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
+          <FitFleetOnce fleet={located} maxZoom={14} />
           {located.map((v) => (
             <CircleMarker
               key={v.id}
