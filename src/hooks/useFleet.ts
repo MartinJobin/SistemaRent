@@ -19,8 +19,14 @@ export function useFleet(enabled: boolean) {
 
     const applyVehicles = (next: Vehicle[]) => {
       if (cancelled || !next.length) return;
-      replaceVehicles(next);
-      setSelected((current) => next.find((vehicle) => vehicle.id === current?.id) || next[0]);
+      const previous = new Map(vehicles.map((vehicle) => [vehicle.id, vehicle]));
+      const merged = next.map((vehicle) => {
+        const last = previous.get(vehicle.id);
+        if (vehicle.lat != null && vehicle.lng != null || last?.lat == null || last.lng == null) return vehicle;
+        return { ...vehicle, lat: last.lat, lng: last.lng, city: last.city, address: last.address, speed: last.speed, ignition: last.ignition, lastSeen: last.lastSeen, odometer: last.odometer };
+      });
+      replaceVehicles(merged);
+      setSelected((current) => merged.find((vehicle) => vehicle.id === current?.id) || merged[0]);
     };
 
     const loadTelemetry = async (force = false) => {

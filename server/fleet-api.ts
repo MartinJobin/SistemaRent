@@ -109,7 +109,20 @@ export function createFleetApi(env: Env, currentUser?: (req: IncomingMessage) =>
     });
   }
 
-  async function loadFleet(force=false) { const inventory = await loadInventory(); const [telemetry,flespi]=await Promise.all([loadTraccar(inventory,force),loadFlespi(inventory,force).catch(error=>{console.warn('Respaldo Flespi no disponible:',error instanceof Error?error.message:error);return []})]); return joinTelemetry(inventory, telemetry.devices, telemetry.positions,flespi); }
+  async function loadFleet(force=false) {
+    const inventory = await loadInventory();
+    const [telemetry, flespi] = await Promise.all([
+      loadTraccar(inventory, force).catch((error) => {
+        console.warn('Traccar no disponible:', error instanceof Error ? error.message : error);
+        return { devices: [], positions: [] };
+      }),
+      loadFlespi(inventory, force).catch((error) => {
+        console.warn('Flespi no disponible:', error instanceof Error ? error.message : error);
+        return [];
+      }),
+    ]);
+    return joinTelemetry(inventory, telemetry.devices, telemetry.positions, flespi);
+  }
 
   async function fetchTrips(ids: number[], from: string, to: string) {
     if (!traccarBase || !traccarHeaders || !ids.length) return [];
